@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Finance action</title>
+    <!--
+      Human-facing confirm/revert page for the alert-email action links.
+
+      Why this file lives in Storage and not the edge function: Supabase Edge
+      Functions rewrite text/html responses to text/plain, so a browser shows raw
+      markup instead of a page. This static file is served from a public Storage
+      bucket (real text/html), reads the signed token from ?t=, asks the
+      finance-action edge function to describe the action (GET, JSON), renders it,
+      and POSTs the token back to act. Storage + Functions share the *.supabase.co
+      origin, so the relative /functions/v1/finance-action path needs no project ref
+      and triggers no CORS preflight.
+
+      Hosted on GitHub Pages (Supabase forces text/html -> text/plain on both
+      Edge Functions AND Storage on the *.supabase.co domain, so it can't serve a
+      renderable page). Being cross-origin, the page calls the function at its
+      absolute URL; the function sends CORS headers. The page holds no secrets.
+    -->
+    <style>
+      body { font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif; background:#f5f6f8; margin:0; padding:2.5rem 1rem; color:#1a1a1a; }
+      .card { max-width:520px; margin:0 auto; background:#fff; border:1px solid #e3e6ea; border-radius:12px; padding:1.75rem 1.75rem 2rem; box-shadow:0 1px 3px rgba(0,0,0,.06); }
+      h1 { font-size:1.2rem; margin:0 0 1rem; }
+      p { line-height:1.55; margin:.5rem 0; }
+      .meta { font-size:.85rem; color:#555; background:#f7f8fa; border-radius:8px; padding:.6rem .8rem; margin:1rem 0; }
+      .meta b { color:#1a1a1a; }
+      .warn { color:#9a3412; }
+      button { font-size:1rem; font-weight:600; color:#fff; background:#2563eb; border:0; border-radius:8px; padding:.7rem 1.3rem; cursor:pointer; margin-top:1rem; }
+      button.danger { background:#dc2626; }
+      button[disabled] { opacity:.6; cursor:default; }
+      .ok { color:#15803d; font-weight:600; }
+      .err { color:#b91c1c; font-weight:600; }
+      .muted { color:#777; }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="card"><p class="muted">Loading…</p></div>
+    <script>
+      const FN = "https://dkckbefqccxdshzmmhyw.supabase.co/functions/v1/finance-action";
+      const card = document.getElementById("card");
+      const token = new URLSearchParams(location.search).get("t") || "";
+
+      const escAttr = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+      function showError(msg) {
+        card.innerHTML = '<h1 class="err">Couldn’t load this action</h1><p class="err"></p>';
+        card.querySelector("p").textContent = msg;
+      }
+
+      function render(d) {
+        const dangerNote = d.danger
+          ? '<span class="warn">⚠ This deletes data and cannot be undone automatically.</span><br>'
+          : "";
+        card.innerHTML =
+          "<h1></h1><p class=\"detail\"></p>" +
+          '<div class="meta">' + dangerNote + "Action: <b></b></div>" +
+          '<button id="go"' + (d.danger ? ' class="danger"' : "") + "></button>";
+        card.querySelector("h1").textContent = d.heading;
+        card.querySelector(".detail").innerHTML = d.detailHtml; // server-escaped dynamic parts
+        card.querySelector(".meta b").textContent = d.action;
+        const btn = card.querySelector("#go");
+        btn.textContent = d.cta;
+        btn.addEventListener("click", () => submit(btn, d));
+      }
+
+      async function submit(btn, d) {
+        btn.disabled = true;
+        btn.textContent = "Submitting…";
+        try {
+          const res = await fetch(FN, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ t: token }),
+          });
+          const out = await res.json().catch(() => ({}));
+          if (res.ok && out.ok) {
+            card.innerHTML =
+              '<h1 class="ok">✅ Submitted</h1><p class="msg"></p>' +
+              "<p>You’ll receive a follow-up email confirming the outcome. You can close this tab.</p>";
+            card.querySelector(".msg").textContent = out.message || "Done.";
+          } else {
+            card.innerHTML = '<h1 class="err">Couldn’t submit</h1><p class="err"></p>';
+            card.querySelector("p").textContent = out.message || out.error || ("HTTP " + res.status);
+          }
+        } catch (e) {
+          card.innerHTML = '<h1 class="err">Couldn’t submit</h1><p class="err"></p>';
+          card.querySelector("p").textContent = "Network error: " + (e && e.message ? e.message : e);
+        }
+      }
+
+      async function load() {
+        if (!token) return showError("This link is missing its token.");
+        try {
+          const res = await fetch(FN + "?t=" + encodeURIComponent(token));
+          const d = await res.json().catch(() => ({}));
+          if (res.ok && d.ok) {
+            if (d.title) document.title = d.title;
+            render(d);
+          } else {
+            showError(d.error || ("HTTP " + res.status));
+          }
+        } catch (e) {
+          showError("Network error: " + (e && e.message ? e.message : e));
+        }
+      }
+
+      load();
+    </script>
+  </body>
+</html>
